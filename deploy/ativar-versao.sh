@@ -27,6 +27,12 @@ if (( ${#missing[@]} > 0 )); then
   exit 1
 fi
 
+if ! command -v pdftotext >/dev/null || ! command -v pdfinfo >/dev/null; then
+  echo "Instalando poppler-utils (leitura de PDF no cadastro de prova)..."
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null
+fi
+
 with_env() {
   systemd-run --quiet --wait --pipe --collect --service-type=exec \
     -p EnvironmentFile="$CONF" -p User=tscquestoes -p Group=tscquestoes \
