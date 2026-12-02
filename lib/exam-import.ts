@@ -40,6 +40,244 @@ export type ImportedQuestion = {
 
 export type ImportResult = { questions: ImportedQuestion[]; warnings: string[] };
 
+export type ImportPreviewRow = {
+  label: string;
+  type: "OBJECTIVE" | "DISCURSIVE";
+  anulada: boolean;
+  correct: string | null;
+  optionsOk: boolean;
+  standards: number;
+  excerpt: string;
+  warnings: string[];
+};
+
+export type ImportPreview = {
+  total: number;
+  objectives: number;
+  discursives: number;
+  anuladas: number;
+  withWarnings: number;
+  warnings: string[];
+  rows: ImportPreviewRow[];
+  questions: ImportedQuestion[];
+};
+
+export function recalculateQuestionWarnings(question: ImportedQuestion): string[] {
+  const warnings: string[] = [];
+  if (question.statementMd.trim().length === 0) {
+    warnings.push("Enunciado vazio.");
+  }
+  if (question.type === "OBJECTIVE") {
+    const hasMissingOption =
+      question.options.length !== LETTERS.length ||
+      question.options.some(
+        (opt) => opt.textMd.trim().length === 0 || opt.textMd.trim() === MISSING_OPTION,
+      );
+    if (hasMissingOption) {
+      warnings.push("Não encontrei as 5 alternativas (A a E) — completar no editor.");
+    }
+    const hasCorrect = question.options.some((opt) => opt.isCorrect);
+    if (question.status === "VALID" && !hasCorrect) {
+      warnings.push("Não está no gabarito colado — marcar a correta no editor.");
+    }
+  } else {
+    const hasCriteria = question.standards.some((std) => std.criteriaMd.trim().length > 0);
+    if (!hasCriteria) {
+      warnings.push("Sem padrão de resposta no texto colado — preencher no editor.");
+    }
+  }
+  return warnings;
+}
+
+export function buildImportPreview(result: ImportResult): ImportPreview {
+  const questions = result.questions.map((question) => ({
+    ...question,
+    warnings: question.warnings,
+  }));
+  const rows: ImportPreviewRow[] = questions.map((question) => ({
+    label: question.label,
+    type: question.type,
+    anulada: question.status === "ANULADA",
+    correct:
+      question.status === "ANULADA"
+        ? null
+        : (question.options.find((option) => option.isCorrect)?.letter ?? null),
+    optionsOk:
+      question.type === "OBJECTIVE"
+        ? !question.warnings.some((w) => w.includes("5 alternativas"))
+        : true,
+    standards: question.standards.length,
+    excerpt: question.statementMd.replace(/\s+/g, " ").slice(0, 140),
+    warnings: question.warnings,
+  }));
+  return {
+    total: rows.length,
+    objectives: rows.filter((row) => row.type === "OBJECTIVE").length,
+    discursives: rows.filter((row) => row.type === "DISCURSIVE").length,
+    anuladas: rows.filter((row) => row.anulada).length,
+    withWarnings: rows.filter((row) => row.warnings.length > 0).length,
+    warnings: result.warnings,
+    rows,
+    questions,
+  };
+}
+
+export function parseEditedImportQuestions(rawJson: string): ImportedQuestion[] | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return "Dados da prévia editável inválidos.";
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return "Nenhuma questão na prévia.";
+  }
+  if (parsed.length > IMPORT_LIMITS.questions) {
+    return `Foram enviadas mais de ${IMPORT_LIMITS.questions} questões.`;
+  }
+
+  const seenLabels = new Set<string>();
+  const questions: ImportedQuestion[] = [];
+
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item = parsed[index];
+    if (typeof item !== "object" || item === null) {
+      return `Questão ${index + 1} inválida na prévia.`;
+    }
+    const record = item as Record<string, unknown>;
+    const label = typeof record.label === "string" ? record.label.trim() : "";
+    if (!label || label.length > 20 || !/^[A-Za-z0-9_-]+$/.test(label)) {
+      return `Rótulo inválido na questão ${index + 1}.`;
+    }
+    if (seenLabels.has(label)) {
+      return `Há duas questões com o número “${label}” na prévia.`;
+    }
+    seenLabels.add(label);
+
+    const type = record.type === "OBJECTIVE" || record.type === "DISCURSIVE" ? record.type : null;
+    if (!type) {
+      return `Tipo inválido na questão ${label}.`;
+    }
+    const area =
+      record.area === "FORMACAO_GERAL" || record.area === "COMPONENTE_ESPECIFICO"
+        ? record.area
+        : FORMACAO_GERAL.has(label)
+          ? "FORMACAO_GERAL"
+          : "COMPONENTE_ESPECIFICO";
+    const status = record.status === "ANULADA" ? "ANULADA" : "VALID";
+    const statementMd =
+      typeof record.statementMd === "string"
+        ? record.statementMd.replace(/\r\n?/g, "\n").trim()
+        : "";
+    if (statementMd.length > 25_000) {
+      return `Enunciado da questão ${label} excede o limite de caracteres.`;
+    }
+
+    let valuePoints: number | null = null;
+    if (type === "DISCURSIVE" && record.valuePoints !== null && record.valuePoints !== undefined) {
+      const num = Number(record.valuePoints);
+      if (!Number.isFinite(num) || num < 0 || num > 100) {
+        return `Pontuação inválida na questão ${label}.`;
+      }
+      valuePoints = Math.round(num * 100) / 100;
+    }
+
+    if (type === "OBJECTIVE") {
+      const rawOptions = Array.isArray(record.options) ? record.options : [];
+      const optionByLetter = new Map<string, { textMd: string; isCorrect: boolean }>();
+      for (const opt of rawOptions) {
+        if (typeof opt === "object" && opt !== null) {
+          const optRec = opt as Record<string, unknown>;
+          const letter = typeof optRec.letter === "string" ? optRec.letter.trim() : "";
+          if (LETTERS.includes(letter)) {
+            const textMd =
+              typeof optRec.textMd === "string" ? optRec.textMd.replace(/\r\n?/g, "\n").trim() : "";
+            if (textMd.length > 4_000) {
+              return `Alternativa ${letter} da questão ${label} é longa demais.`;
+            }
+            optionByLetter.set(letter, {
+              textMd: textMd || MISSING_OPTION,
+              isCorrect: Boolean(optRec.isCorrect),
+            });
+          }
+        }
+      }
+      let foundCorrect = false;
+      const options = LETTERS.map((letter) => {
+        const entry = optionByLetter.get(letter);
+        const isCorrect = status !== "ANULADA" && !foundCorrect && Boolean(entry?.isCorrect);
+        if (isCorrect) {
+          foundCorrect = true;
+        }
+        return {
+          letter,
+          textMd: entry?.textMd || MISSING_OPTION,
+          isCorrect,
+        };
+      });
+      const built: ImportedQuestion = {
+        label,
+        order: index + 1,
+        type: "OBJECTIVE",
+        area,
+        status,
+        statementMd,
+        valuePoints: null,
+        options,
+        standards: [],
+        warnings: [],
+      };
+      built.warnings = recalculateQuestionWarnings(built);
+      questions.push(built);
+    } else {
+      const rawStandards = Array.isArray(record.standards) ? record.standards : [];
+      const standards: ImportedStandard[] = [];
+      for (const std of rawStandards.slice(0, 10)) {
+        if (typeof std === "object" && std !== null) {
+          const stdRec = std as Record<string, unknown>;
+          const subRaw =
+            typeof stdRec.subItem === "string" ? stdRec.subItem.trim().toLowerCase() : "";
+          const subItem = /^[a-z]$/.test(subRaw) ? subRaw : null;
+          let maxScore: number | null = null;
+          if (stdRec.maxScore !== null && stdRec.maxScore !== undefined && stdRec.maxScore !== "") {
+            const scoreNum = Number(stdRec.maxScore);
+            if (Number.isFinite(scoreNum) && scoreNum >= 0 && scoreNum <= 100) {
+              maxScore = Math.round(scoreNum * 100) / 100;
+            }
+          }
+          const criteriaMd =
+            typeof stdRec.criteriaMd === "string"
+              ? stdRec.criteriaMd.replace(/\r\n?/g, "\n").trim()
+              : "";
+          if (criteriaMd.length > 15_000) {
+            return `Padrão de resposta da questão ${label} excede o limite de caracteres.`;
+          }
+          standards.push({ subItem, maxScore, criteriaMd });
+        }
+      }
+      if (standards.length === 0) {
+        standards.push({ subItem: null, maxScore: valuePoints, criteriaMd: "" });
+      }
+      const built: ImportedQuestion = {
+        label,
+        order: index + 1,
+        type: "DISCURSIVE",
+        area,
+        status,
+        statementMd,
+        valuePoints,
+        options: [],
+        standards,
+        warnings: [],
+      };
+      built.warnings = recalculateQuestionWarnings(built);
+      questions.push(built);
+    }
+  }
+
+  return questions;
+}
+
 function normalize(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }

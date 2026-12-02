@@ -20,8 +20,9 @@ export default async function NewExamPage() {
           Cadastrar prova nova
         </h1>
         <p className="text-zinc-600 dark:text-zinc-400">
-          Cole o texto da prova e o do gabarito. O sistema separa as questões e mostra uma prévia;
-          nada é gravado até você confirmar. Tudo entra como rascunho para você revisar e publicar.
+          Envie os arquivos PDF (ou .txt) da prova e do gabarito, ou cole o texto. O sistema
+          identifica e separa as questões numa prévia editável, onde você pode corrigir enunciados,
+          alternativas e marcar a resposta correta antes de gravar a prova como rascunho.
         </p>
       </header>
       <ImportExamForm

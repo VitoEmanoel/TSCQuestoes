@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MISSING_OPTION, parseExamText } from "./exam-import";
+import {
+  buildImportPreview,
+  MISSING_OPTION,
+  parseEditedImportQuestions,
+  parseExamText,
+  recalculateQuestionWarnings,
+} from "./exam-import";
 import { extractOptions, findHeaders, parseGabarito, sliceQuestionBlocks } from "./exam-text";
 
 const PROVA = [
@@ -197,5 +203,31 @@ describe("parseExamText", () => {
     });
     assert.equal(windows.questions.length, 4);
     assert.equal(windows.questions[1].options[1].isCorrect, true);
+  });
+
+  it("permite editar questões e marcar a alternativa correta na prévia", () => {
+    const withoutGabarito = parseExamText({ prova: PROVA, gabarito: "", padrao: PADRAO });
+    const preview = buildImportPreview(withoutGabarito);
+    const q1 = preview.questions.find((q) => q.label === "1")!;
+    assert.ok(q1.warnings.some((w) => w.includes("Não está no gabarito")));
+
+    const updatedQ1 = {
+      ...q1,
+      statementMd: "Qual é a capital federal do Brasil?",
+      options: q1.options.map((opt) => ({
+        ...opt,
+        isCorrect: opt.letter === "B",
+      })),
+    };
+    updatedQ1.warnings = recalculateQuestionWarnings(updatedQ1);
+    assert.deepEqual(updatedQ1.warnings, []);
+
+    const parsed = parseEditedImportQuestions(
+      JSON.stringify(preview.questions.map((q) => (q.label === "1" ? updatedQ1 : q))),
+    );
+    assert.ok(Array.isArray(parsed));
+    const savedQ1 = parsed.find((q) => q.label === "1")!;
+    assert.equal(savedQ1.statementMd, "Qual é a capital federal do Brasil?");
+    assert.equal(savedQ1.options.find((opt) => opt.isCorrect)?.letter, "B");
   });
 });

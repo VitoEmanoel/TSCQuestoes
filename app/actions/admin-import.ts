@@ -5,32 +5,22 @@ import { redirect } from "next/navigation";
 import { createExamFromImport, deleteDraftExam } from "@/lib/admin-import";
 import { isAdmin } from "@/lib/dal";
 import { formText } from "@/lib/form-input";
-import { IMPORT_LIMITS, parseExamText } from "@/lib/exam-import";
+import {
+  buildImportPreview,
+  IMPORT_LIMITS,
+  type ImportPreview,
+  type ImportPreviewRow,
+  parseEditedImportQuestions,
+  parseExamText,
+} from "@/lib/exam-import";
 
 const ID = /^[a-z0-9]{10,40}$/;
 
-export type ImportPreviewRow = {
-  label: string;
-  type: "OBJECTIVE" | "DISCURSIVE";
-  anulada: boolean;
-  correct: string | null;
-  optionsOk: boolean;
-  standards: number;
-  excerpt: string;
-  warnings: string[];
-};
+export type { ImportPreview, ImportPreviewRow };
 
 export type ImportState = {
   error?: string;
-  preview?: {
-    total: number;
-    objectives: number;
-    discursives: number;
-    anuladas: number;
-    withWarnings: number;
-    warnings: string[];
-    rows: ImportPreviewRow[];
-  };
+  preview?: ImportPreview;
 };
 
 export async function importExamAction(
@@ -46,6 +36,7 @@ export async function importExamAction(
   const prova = formText(formData, "prova");
   const gabarito = formText(formData, "gabarito");
   const padrao = formText(formData, "padrao");
+  const editedJson = formText(formData, "questoesEditadas").trim();
   if (step !== "analisar" && step !== "criar") {
     return { error: "Pedido inválido." };
   }
@@ -72,32 +63,19 @@ export async function importExamAction(
     return { error: result.warnings.join(" ") || "Nenhuma questão encontrada." };
   }
   if (step === "analisar") {
-    const rows = result.questions.map((question) => ({
-      label: question.label,
-      type: question.type,
-      anulada: question.status === "ANULADA",
-      correct: question.options.find((option) => option.isCorrect)?.letter ?? null,
-      optionsOk:
-        question.type === "OBJECTIVE"
-          ? !question.warnings.some((w) => w.includes("5 alternativas"))
-          : true,
-      standards: question.standards.length,
-      excerpt: question.statementMd.replace(/\s+/g, " ").slice(0, 140),
-      warnings: question.warnings,
-    }));
     return {
-      preview: {
-        total: rows.length,
-        objectives: rows.filter((row) => row.type === "OBJECTIVE").length,
-        discursives: rows.filter((row) => row.type === "DISCURSIVE").length,
-        anuladas: rows.filter((row) => row.anulada).length,
-        withWarnings: rows.filter((row) => row.warnings.length > 0).length,
-        warnings: result.warnings,
-        rows,
-      },
+      preview: buildImportPreview(result),
     };
   }
-  const outcome = await createExamFromImport({ year, course, questions: result.questions });
+  let questionsToCreate = result.questions;
+  if (editedJson.length > 0) {
+    const edited = parseEditedImportQuestions(editedJson);
+    if (typeof edited === "string") {
+      return { error: edited };
+    }
+    questionsToCreate = edited;
+  }
+  const outcome = await createExamFromImport({ year, course, questions: questionsToCreate });
   if (outcome.status === "exists") {
     return {
       error: `Já existe uma prova de ${year} para este curso. Edite as questões dela pelo painel ou exclua-a antes (só é possível se nada estiver publicado).`,
