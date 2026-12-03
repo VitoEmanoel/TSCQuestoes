@@ -285,8 +285,13 @@ const GABARITO_2025 = [
 
 describe("parseExamText com o recuo do pdftotext do servidor", () => {
   it("acha as mesmas questões e alternativas com a margem da página em espaços", () => {
+    // as linhas da gráfica (linha de corte e código de barras) vêm sem recuo
     const indented = PROVA_2025.split("\n")
-      .map((line) => (line ? `      ${line}` : line))
+      .flatMap((line) =>
+        line.startsWith("QUESTÃO")
+          ? ["SIMULACAO_39071.indb 2", "*R3907120263*", `      ${line}`]
+          : [line ? `      ${line}` : line],
+      )
       .join("\n");
     const plain = parseExamText({ prova: PROVA_2025, gabarito: GABARITO_2025, padrao: "" });
     const result = parseExamText({ prova: indented, gabarito: GABARITO_2025, padrao: "" });

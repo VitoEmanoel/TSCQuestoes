@@ -186,13 +186,15 @@ export function sliceQuestionBlocks(
 /**
  * Tira o recuo comum das linhas da questão. O pdftotext do servidor (poppler) põe a margem da
  * página como espaços no começo de toda linha, e a coluna da direita vem ainda mais recuada.
+ * As linhas da gráfica (linha de corte, código de barras, microtexto) vêm sem recuo e não contam:
+ * elas saem depois, na limpeza do bloco.
  */
 export function dedent(lines: string[]): string[] {
   const expanded = lines.map((line) =>
     line.replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, "    ")),
   );
   const indents = expanded
-    .filter((line) => line.trim().length > 0)
+    .filter((line) => stripInlineNoise(line).trim().length > 0 && !isNoiseLine(line))
     .map((line) => line.length - line.trimStart().length);
   const common = indents.length > 0 ? Math.min(...indents) : 0;
   return common === 0
