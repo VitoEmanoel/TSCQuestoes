@@ -177,10 +177,27 @@ export function sliceQuestionBlocks(
     const nextHeader = headers[index + 1];
     const start = header.lineIndex + 1;
     const end = nextHeader ? nextHeader.lineIndex : (cutoff ?? lines.length);
-    blocks.set(header.label, { type: header.type, lines: lines.slice(start, end) });
+    blocks.set(header.label, { type: header.type, lines: dedent(lines.slice(start, end)) });
   });
 
   return blocks;
+}
+
+/**
+ * Tira o recuo comum das linhas da questão. O pdftotext do servidor (poppler) põe a margem da
+ * página como espaços no começo de toda linha, e a coluna da direita vem ainda mais recuada.
+ */
+export function dedent(lines: string[]): string[] {
+  const expanded = lines.map((line) =>
+    line.replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, "    ")),
+  );
+  const indents = expanded
+    .filter((line) => line.trim().length > 0)
+    .map((line) => line.length - line.trimStart().length);
+  const common = indents.length > 0 ? Math.min(...indents) : 0;
+  return common === 0
+    ? lines
+    : expanded.map((line) => line.slice(Math.min(common, line.length - line.trimStart().length)));
 }
 
 const VALOR_PATTERN = /\(valor:\s*([\d,]+)\s*pontos?\)/gi;

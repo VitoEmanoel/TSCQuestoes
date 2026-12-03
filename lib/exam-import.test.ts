@@ -283,6 +283,17 @@ const GABARITO_2025 = [
   "B  B  ANULADO D A",
 ].join("\n");
 
+describe("parseExamText com o recuo do pdftotext do servidor", () => {
+  it("acha as mesmas questões e alternativas com a margem da página em espaços", () => {
+    const indented = PROVA_2025.split("\n")
+      .map((line) => (line ? `      ${line}` : line))
+      .join("\n");
+    const plain = parseExamText({ prova: PROVA_2025, gabarito: GABARITO_2025, padrao: "" });
+    const result = parseExamText({ prova: indented, gabarito: GABARITO_2025, padrao: "" });
+    assert.deepEqual(result.questions, plain.questions);
+  });
+});
+
 describe("parseExamText no formato de 2025 em diante", () => {
   const result = parseExamText({ prova: PROVA_2025, gabarito: GABARITO_2025, padrao: "" });
   const byLabel = new Map(result.questions.map((question) => [question.label, question]));
