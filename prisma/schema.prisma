@@ -90,6 +90,7 @@ model Option {
   letter     String
   textMd     String
   isCorrect  Boolean  @default(false)
+  assets     Asset[]
 }
 
 model AnswerStandard {
@@ -108,6 +109,9 @@ model Asset {
   questionId       String
   answerStandard   AnswerStandard? @relation(fields: [answerStandardId], references: [id])
   answerStandardId String?
+  // imagem de uma alternativa (provas em que a alternativa é um desenho); vazio = enunciado ou padrão
+  option           Option?         @relation(fields: [optionId], references: [id])
+  optionId         String?
   kind             String
   filePath         String
   caption          String?
@@ -115,6 +119,7 @@ model Asset {
   createdAt        DateTime        @default(now())
 
   @@index([questionId, answerStandardId, position])
+  @@index([optionId])
 }
 
 model Topic {

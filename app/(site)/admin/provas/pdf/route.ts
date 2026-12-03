@@ -1,3 +1,4 @@
+import { isSameOriginRequest, readLimited } from "@/lib/admin-request";
 import { isAdmin } from "@/lib/dal";
 import { IMPORT_LIMITS } from "@/lib/exam-import";
 import { extractTextFromPdfBuffer, isPdfBuffer, MAX_PDF_BYTES } from "@/lib/pdf-extract";
@@ -7,41 +8,11 @@ const ALLOWED_FIELDS = new Set(["prova", "gabarito", "padrao"] as const);
 
 type FieldKey = "prova" | "gabarito" | "padrao";
 
-function expectedOrigin(request: Request): string {
-  const configured = process.env.AUTH_URL;
-  return configured ? new URL(configured).origin : new URL(request.url).origin;
-}
-
-async function readLimited(request: Request, limit: number): Promise<Buffer | null> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > limit || !request.body) {
-    return declared > limit ? null : Buffer.alloc(0);
-  }
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    total += value.length;
-    if (total > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
-}
-
 export async function POST(request: Request) {
   if (!(await isAdmin())) {
     return new Response("Não encontrado", { status: 404 });
   }
-  const origin = request.headers.get("origin");
-  const fetchSite = request.headers.get("sec-fetch-site");
-  if (origin !== expectedOrigin(request) || (fetchSite && fetchSite !== "same-origin")) {
+  if (!isSameOriginRequest(request)) {
     return Response.json({ error: "Origem da requisição inválida." }, { status: 403 });
   }
   const body = await readLimited(request, MAX_PDF_BYTES + MULTIPART_OVERHEAD);

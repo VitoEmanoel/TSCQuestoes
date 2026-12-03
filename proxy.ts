@@ -21,7 +21,10 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      source: "/((?!api|_next/static|_next/image|assets|imagens/|favicon.ico).*)",
+      // as rotas de envio do painel (PDF e criação da prova com imagens) ficam de fora: devolvem só JSON
+      // e o proxy guardaria em memória (e cortaria acima de 10 MB) o corpo do envio
+      source:
+        "/((?!api|_next/static|_next/image|assets|imagens/|favicon.ico|admin/provas/pdf$|admin/provas/importar$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

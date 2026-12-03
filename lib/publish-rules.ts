@@ -1,3 +1,4 @@
+import { isValidOptionLetters } from "@/lib/option-letters";
 import { parseRichText } from "@/lib/rich-text";
 
 export type PublishCandidate = {
@@ -10,8 +11,6 @@ export type PublishCandidate = {
   statementAssets: number;
   reviewed: boolean;
 };
-
-const LETTERS = ["A", "B", "C", "D", "E"];
 
 export function publishProblems(question: PublishCandidate): string[] {
   const problems: string[] = [];
@@ -26,8 +25,8 @@ export function publishProblems(question: PublishCandidate): string[] {
   }
   if (question.type === "OBJECTIVE") {
     const letters = question.options.map((option) => option.letter).sort();
-    if (letters.join("") !== LETTERS.join("")) {
-      problems.push("A objetiva precisa das alternativas A, B, C, D e E.");
+    if (!isValidOptionLetters(letters)) {
+      problems.push("A objetiva precisa das alternativas A a D (ou A a E nas provas antigas).");
     }
     if (question.options.some((option) => option.textMd.trim() === "")) {
       problems.push("Há alternativa sem texto.");

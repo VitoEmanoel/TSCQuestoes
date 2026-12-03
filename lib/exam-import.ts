@@ -1,11 +1,18 @@
 import {
   cleanBlock,
+  DISCURSIVE_HEADER_BARE,
   extractOptions,
   extractValores,
   findOptionStartIndices,
   parseGabarito,
   sliceQuestionBlocks,
 } from "@/lib/exam-text";
+import {
+  isValidOptionLetters,
+  lettersFor,
+  OPTION_LETTERS,
+  optionRangeLabel,
+} from "@/lib/option-letters";
 
 export const IMPORT_LIMITS = {
   prova: 300_000,
@@ -16,8 +23,32 @@ export const IMPORT_LIMITS = {
 
 export const MISSING_OPTION = "(alternativa não encontrada no texto — revisar)";
 
+// Até 2023: discursivas 1 e 2 e objetivas 1 a 8. Desde 2025: objetivas 1 a 15 (a discursiva é específica).
 const FORMACAO_GERAL = new Set(["D1", "D2", "1", "2", "3", "4", "5", "6", "7", "8"]);
-const LETTERS = ["A", "B", "C", "D", "E"];
+const FORMACAO_GERAL_DESDE_2025 = new Set(Array.from({ length: 15 }, (_, i) => String(i + 1)));
+const FORMACAO_GERAL_NA_CAPA = /Forma[çc][ãa]o\s+Geral\s+Objetivas\s+(\d{1,2})\s*a\s*(\d{1,2})/i;
+
+/**
+ * Quais questões são de Formação Geral: pela tabela da capa ("Formação Geral  Objetivas  01 a 15"),
+ * senão pelo formato (discursiva sem número = formato novo), senão a regra antiga.
+ */
+export function formacaoGeralLabels(prova: string): Set<string> {
+  const cover = prova.match(FORMACAO_GERAL_NA_CAPA);
+  if (cover) {
+    const [from, to] = [Number(cover[1]), Number(cover[2])];
+    if (from >= 1 && to >= from && to <= 40) {
+      return new Set(Array.from({ length: to - from + 1 }, (_, i) => String(from + i)));
+    }
+  }
+  const newFormat = prova.split("\n").some((line) => DISCURSIVE_HEADER_BARE.test(line.trim()));
+  return newFormat ? FORMACAO_GERAL_DESDE_2025 : FORMACAO_GERAL;
+}
+
+function missingOptionsWarning(count: number): string {
+  return `Não encontrei as ${count} alternativas (${optionRangeLabel(count)}) — completar no editor.`;
+}
+
+const MISSING_OPTIONS_MARK = "alternativas (A a";
 
 export type ImportedStandard = {
   subItem: string | null;
@@ -69,12 +100,12 @@ export function recalculateQuestionWarnings(question: ImportedQuestion): string[
   }
   if (question.type === "OBJECTIVE") {
     const hasMissingOption =
-      question.options.length !== LETTERS.length ||
+      !isValidOptionLetters(question.options.map((opt) => opt.letter)) ||
       question.options.some(
         (opt) => opt.textMd.trim().length === 0 || opt.textMd.trim() === MISSING_OPTION,
       );
     if (hasMissingOption) {
-      warnings.push("Não encontrei as 5 alternativas (A a E) — completar no editor.");
+      warnings.push(missingOptionsWarning(question.options.length === 4 ? 4 : 5));
     }
     const hasCorrect = question.options.some((opt) => opt.isCorrect);
     if (question.status === "VALID" && !hasCorrect) {
@@ -104,7 +135,7 @@ export function buildImportPreview(result: ImportResult): ImportPreview {
         : (question.options.find((option) => option.isCorrect)?.letter ?? null),
     optionsOk:
       question.type === "OBJECTIVE"
-        ? !question.warnings.some((w) => w.includes("5 alternativas"))
+        ? !question.warnings.some((w) => w.includes(MISSING_OPTIONS_MARK))
         : true,
     standards: question.standards.length,
     excerpt: question.statementMd.replace(/\s+/g, " ").slice(0, 140),
@@ -189,7 +220,7 @@ export function parseEditedImportQuestions(rawJson: string): ImportedQuestion[] 
         if (typeof opt === "object" && opt !== null) {
           const optRec = opt as Record<string, unknown>;
           const letter = typeof optRec.letter === "string" ? optRec.letter.trim() : "";
-          if (LETTERS.includes(letter)) {
+          if ((OPTION_LETTERS as readonly string[]).includes(letter)) {
             const textMd =
               typeof optRec.textMd === "string" ? optRec.textMd.replace(/\r\n?/g, "\n").trim() : "";
             if (textMd.length > 4_000) {
@@ -203,7 +234,9 @@ export function parseEditedImportQuestions(rawJson: string): ImportedQuestion[] 
         }
       }
       let foundCorrect = false;
-      const options = LETTERS.map((letter) => {
+      // a questão mantém 4 alternativas (A a D) ou 5 (A a E), conforme veio da prova
+      const count = optionByLetter.has("E") ? 5 : 4;
+      const options = lettersFor(count).map((letter) => {
         const entry = optionByLetter.get(letter);
         const isCorrect = status !== "ANULADA" && !foundCorrect && Boolean(entry?.isCorrect);
         if (isCorrect) {
@@ -285,12 +318,16 @@ function normalize(text: string): string {
 function answerBlocks(padrao: string): Map<string, string[]> {
   const lines = normalize(padrao).split("\n");
   const starts: { label: string; index: number }[] = [];
+  let bareDiscursives = 0;
   lines.forEach((raw, index) => {
     const line = raw.trim();
     const discursive = line.match(/^QUESTÃO DISCURSIVA (\d+)/i);
     const numbered = line.match(/^QUESTÃO (\d+)\b/i);
     if (discursive) {
       starts.push({ label: `D${Number(discursive[1])}`, index });
+    } else if (/^QUESTÃO DISCURSIVA\s*$/i.test(line)) {
+      bareDiscursives += 1;
+      starts.push({ label: `D${bareDiscursives}`, index });
     } else if (numbered) {
       starts.push({ label: String(Number(numbered[1])), index });
     }
@@ -378,10 +415,27 @@ export function parseExamText(input: {
     return { questions: [], warnings };
   }
 
+  const formacaoGeral = formacaoGeralLabels(normalize(input.prova));
+  const discursiveLabels = blocks.filter(([, block]) => block.type === "DISCURSIVE");
+  if (padrao.size === 0 && input.padrao.trim() !== "" && discursiveLabels.length === 1) {
+    // padrão sem cabeçalho "QUESTÃO DISCURSIVA": vale para a única discursiva da prova
+    padrao.set(discursiveLabels[0][0], normalize(input.padrao).split("\n"));
+  }
+
+  // Quantas alternativas a prova tem: 5 (até 2023) ou 4 (desde 2025). Decide pela prova inteira,
+  // para uma linha que começa com "E " no meio do texto não virar alternativa numa prova de 4.
+  const objectiveLines = blocks
+    .filter(([, block]) => block.type === "OBJECTIVE")
+    .map(([, block]) => cleanBlock(block.lines).split("\n"));
+  const withFive = objectiveLines.filter((lines) => findOptionStartIndices(lines, 5)).length;
+  const withFour = objectiveLines.filter((lines) => findOptionStartIndices(lines, 4)).length;
+  const optionCount = withFour > 0 && withFive < withFour / 2 ? 4 : 5;
+  const letters = lettersFor(optionCount);
+
   const questions = blocks.map(([label, block], index): ImportedQuestion => {
     const itemWarnings: string[] = [];
     const cleaned = cleanBlock(block.lines);
-    const area = FORMACAO_GERAL.has(label) ? "FORMACAO_GERAL" : "COMPONENTE_ESPECIFICO";
+    const area = formacaoGeral.has(label) ? "FORMACAO_GERAL" : "COMPONENTE_ESPECIFICO";
     if (block.type === "DISCURSIVE") {
       const valores = extractValores(cleaned);
       if (cleaned.length === 0) {
@@ -401,17 +455,22 @@ export function parseExamText(input: {
       };
     }
     const lines = cleaned.split("\n");
-    const parsed = extractOptions(lines);
-    const starts = findOptionStartIndices(lines);
+    const parsed = extractOptions(lines, optionCount);
+    const starts = findOptionStartIndices(lines, optionCount);
     const entry = gabarito.get(label);
     if (!entry) {
       itemWarnings.push("Não está no gabarito colado — marcar a correta no editor.");
     }
     const isAnulada = entry?.isAnulada ?? false;
     const correct = entry?.correctLetter ?? null;
-    const found = parsed.length === LETTERS.length;
+    const found = parsed.length === optionCount;
     if (!found) {
-      itemWarnings.push("Não encontrei as 5 alternativas (A a E) — completar no editor.");
+      itemWarnings.push(missingOptionsWarning(optionCount));
+    }
+    if (correct && !(letters as string[]).includes(correct)) {
+      itemWarnings.push(
+        `O gabarito marca a letra ${correct}, mas a prova só tem ${optionRangeLabel(optionCount)}.`,
+      );
     }
     const statementMd = (found && starts ? lines.slice(0, starts.A) : lines).join("\n").trim();
     if (statementMd.length === 0) {
@@ -425,7 +484,7 @@ export function parseExamText(input: {
       status: isAnulada ? "ANULADA" : "VALID",
       statementMd,
       valuePoints: null,
-      options: LETTERS.map((letter) => {
+      options: letters.map((letter) => {
         const option = found ? parsed.find((item) => item.letter === letter) : undefined;
         const textMd = option ? option.lines.join(" ").replace(/\s+/g, " ").trim() : "";
         return {

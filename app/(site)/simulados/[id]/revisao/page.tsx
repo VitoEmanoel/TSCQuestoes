@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AnswerStandards, formatPoints } from "@/components/answer-standards";
 import { ExamBadge } from "@/components/exam-badge";
+import { OptionContent } from "@/components/option-content";
 import { RichText } from "@/components/rich-text";
 import { SelfEvaluationForm } from "@/components/self-evaluation-form";
 import { resolveAssets } from "@/lib/assets";
@@ -141,7 +142,7 @@ export default async function SimuladoReviewPage(props: PageProps<"/simulados/[i
                   {option.letter}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <RichText source={option.textMd} />
+                  <OptionContent textMd={option.textMd} assets={option.assets} />
                 </div>
               </li>
             ))}

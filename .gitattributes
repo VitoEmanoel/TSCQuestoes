@@ -1,0 +1,6 @@
+# scripts e arquivos do servidor sempre com quebra de linha Unix (o bash e o systemd não aceitam CRLF)
+*.sh text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
+*.nft text eol=lf
+deploy/ambiente.modelo text eol=lf

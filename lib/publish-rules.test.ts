@@ -58,9 +58,16 @@ describe("publishProblems", () => {
     ]);
   });
 
-  it("alternativa faltando ou vazia", () => {
+  it("aceita A a D (provas de 2025 em diante) e A a E, mas não letras faltando", () => {
     const four = objective().options.slice(0, 4);
-    assert.ok(publishProblems(objective({ options: four }))[0].includes("A, B, C, D e E"));
+    assert.deepEqual(publishProblems(objective({ options: four })), []);
+    const three = objective().options.slice(0, 3);
+    assert.ok(publishProblems(objective({ options: three }))[0].includes("A a D"));
+    const skipped = objective().options.filter((option) => option.letter !== "B");
+    assert.ok(publishProblems(objective({ options: skipped }))[0].includes("A a D"));
+  });
+
+  it("alternativa vazia", () => {
     const blank = objective().options.map((option) =>
       option.letter === "D" ? { ...option, textMd: " " } : option,
     );

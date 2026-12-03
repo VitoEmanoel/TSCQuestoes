@@ -7,6 +7,7 @@ import { DiscursiveAnswerForm } from "@/components/discursive-answer-form";
 import { AnswerStandards, formatPoints } from "@/components/answer-standards";
 import { ObjectiveAnswer } from "@/components/objective-answer";
 import { RevealDiscursiveButton } from "@/components/reveal-discursive-button";
+import { OptionContent } from "@/components/option-content";
 import { RichText } from "@/components/rich-text";
 import { SelfEvaluationForm } from "@/components/self-evaluation-form";
 import { resolveAssets } from "@/lib/assets";
@@ -136,7 +137,7 @@ export default async function QuestionPage(props: PageProps<"/questoes/[id]">) {
             initialPending={initialPending}
             options={question.options.map((option) => ({
               letter: option.letter,
-              content: <RichText source={option.textMd} />,
+              content: <OptionContent textMd={option.textMd} assets={option.assets} />,
             }))}
           />
         </section>

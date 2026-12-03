@@ -184,13 +184,20 @@ export async function getQuestionDetail(id: string, options: { publishedOnly?: b
       exam: { select: { year: true } },
       tags: { select: { topic: { select: { name: true } } } },
       assets: {
-        where: { answerStandardId: null },
+        where: { answerStandardId: null, optionId: null },
         orderBy: [{ position: "asc" }, { filePath: "asc" }],
         select: { filePath: true, caption: true },
       },
       options: {
         orderBy: { letter: "asc" },
-        select: { letter: true, textMd: true },
+        select: {
+          letter: true,
+          textMd: true,
+          assets: {
+            orderBy: [{ position: "asc" }, { filePath: "asc" }],
+            select: { filePath: true, caption: true },
+          },
+        },
       },
       answerStandards: {
         orderBy: { subItem: "asc" },

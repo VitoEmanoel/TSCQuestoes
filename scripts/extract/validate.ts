@@ -110,10 +110,9 @@ export function validateDraft(file: string, draft: QuestionDraft): Issue[] {
   const issues: Issue[] = [];
   const push = (level: Level, message: string) => issues.push({ file, level, message });
 
-  const expectedLabel = file
-    .split("/")
-    .pop()
-    ?.replace(/\.json$/, "");
+  // no Windows o caminho vem com "\" ("2021\D1.json")
+  const parts = file.split(/[\\/]/);
+  const expectedLabel = parts.at(-1)?.replace(/\.json$/, "");
   if (expectedLabel !== draft.originalLabel) {
     push(
       "error",
@@ -121,7 +120,7 @@ export function validateDraft(file: string, draft: QuestionDraft): Issue[] {
     );
   }
 
-  const expectedYear = Number(file.split("/")[0]);
+  const expectedYear = Number(parts[0]);
   if (expectedYear !== draft.examYear) {
     push("error", `pasta do ano (${expectedYear}) não bate com examYear (${draft.examYear})`);
   }

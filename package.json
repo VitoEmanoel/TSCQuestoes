@@ -42,6 +42,7 @@
     "next": "16.4.3",
     "next-auth": "^5.0.0-beta.32",
     "nodemailer": "^10.2.1",
+    "pdfjs-dist": "^5.7.284",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "server-only": "^0.0.1"

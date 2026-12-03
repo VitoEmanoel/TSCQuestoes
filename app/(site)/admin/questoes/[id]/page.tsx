@@ -8,6 +8,7 @@ import { RenameQuestionForm } from "@/components/rename-question-form";
 import { ExamBadge } from "@/components/exam-badge";
 import { PublishControls } from "@/components/publish-controls";
 import { QuestionEditor } from "@/components/question-editor";
+import { OptionContent } from "@/components/option-content";
 import { RichText } from "@/components/rich-text";
 import { IMAGE_ERROR_MESSAGE, type ImageError } from "@/lib/admin-images";
 import { openAttemptsWith, questionPublishProblems } from "@/lib/admin-publish";
@@ -178,7 +179,7 @@ export default async function AdminQuestionPage(props: PageProps<"/admin/questoe
                   >
                     <span className="font-semibold">{option.letter}</span>
                     <div className="min-w-0 flex-1">
-                      <RichText source={option.textMd} />
+                      <OptionContent textMd={option.textMd} assets={option.assets} />
                     </div>
                   </li>
                 ))}
