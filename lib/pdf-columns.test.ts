@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { splitTwoColumnText } from "./pdf-columns";
-import { removePageFurniture } from "./exam-text";
+import { cleanBlock, removePageFurniture } from "./exam-text";
 
 describe("duas questões lado a lado, separadas pelo texto", () => {
   it("põe a coluna da esquerda antes da direita e deixa o rodapé inteiro", () => {
@@ -50,5 +50,14 @@ describe("rodapé partido pelo recorte das colunas", () => {
       "Uma rede TCP/IP usa a porta 80.",
       "HTTP E HTTPS",
     ]);
+  });
+});
+
+describe("texto impresso por baixo do rodapé", () => {
+  it('tira "MATÉRIA" sozinho na linha', () => {
+    assert.equal(
+      cleanBlock(["Texto da questão.", "                MATÉRIA", "Fim."]),
+      "Texto da questão.\nFim.",
+    );
   });
 });

@@ -6,7 +6,8 @@ const NOISE_PATTERNS: RegExp[] = [
   /^\d{1,2}$/,
   /^\*[A-Za-z]?\d[\d*]*\*$/,
   /^(\*[A-Z]?\d+\*\s+)?(\d+\s+)?TECNOLOGIA EM ANÁLISE E(\s+DESENVOLVIMENTO DE SISTEMAS)?(\s+MATÉRIA)?(\s+DE?)?(\s+\d+)?$/,
-  /^\d+\s+MATÉRIA$/,
+  // "MATÉRIA" impresso por baixo do rodapé, sozinho na linha ou com o número da página
+  /^(\d+\s+)?MATÉRIA$/,
   /^ENVOLVIMENTO DE SISTEMAS(\s+\d+)?$/i,
   /^DESENVOLVIMENTO DE SISTEMAS(\s+\d+)?$/,
   // título da seção sozinho ou como rodapé ("2  FORMAÇÃO GERAL", "FORMAÇÃO GERAL TECNOLÓGICA  5")
