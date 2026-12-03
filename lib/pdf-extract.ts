@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { splitTwoColumnText } from "@/lib/pdf-columns";
 
 const execFileAsync = promisify(execFile);
 
@@ -16,7 +17,7 @@ const LINE_BUCKET = 2;
 const X_BUCKET = 1;
 
 const TWO_COLUMN_HINT =
-  /^\s*QUESTÃO\s+(?:DISCURSIVA\s+)?\d+\s{2,}QUESTÃO\s+(?:DISCURSIVA\s+)?\d+/im;
+  /^\s*QUEST[ÃA]O\s+(?:DISCURSIVA\s+)?\d+\s{2,}QUEST[ÃA]O\s+(?:DISCURSIVA\s+)?\d+/imu;
 
 export function isPdfBuffer(bytes: Buffer): boolean {
   return bytes.length >= 5 && bytes.subarray(0, 5).toString("ascii") === PDF_SIGNATURE;
@@ -37,10 +38,16 @@ async function getPageSize(pdfPath: string): Promise<{ width: number; height: nu
   try {
     const info = await runCommand("pdfinfo", [pdfPath]);
     const match = info.match(/Page size:\s+([\d.]+)\s*x\s*([\d.]+)\s*pts/);
-    if (!match) {
-      return null;
+    if (match) {
+      return { width: Number(match[1]), height: Number(match[2]) };
     }
-    return { width: Number(match[1]), height: Number(match[2]) };
+  } catch {
+    // sem pdfinfo (pdftotext do Windows avulso): o tamanho sai do próprio pdftotext abaixo
+  }
+  try {
+    const bbox = await runCommand("pdftotext", ["-bbox", "-f", "1", "-l", "1", pdfPath, "-"]);
+    const match = bbox.match(/<page width="([\d.]+)" height="([\d.]+)"/);
+    return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
   } catch {
     return null;
   }
@@ -199,8 +206,12 @@ export async function extractTextFromPdfBuffer(bytes: Buffer): Promise<string> {
     const pages: string[] = [];
     for (let index = 0; index < rawPages.length; index += 1) {
       const pageText = rawPages[index];
-      if (size && TWO_COLUMN_HINT.test(pageText)) {
-        pages.push(await extractTwoColumnPage(pdfPath, index + 1, size));
+      if (TWO_COLUMN_HINT.test(pageText)) {
+        // o recorte por coordenadas é do poppler; sem ele, as colunas saem pelo próprio texto
+        const split = size
+          ? await extractTwoColumnPage(pdfPath, index + 1, size).catch(() => null)
+          : null;
+        pages.push(split ?? splitTwoColumnText(pageText) ?? pageText.trim());
       } else {
         pages.push(pageText.trim());
       }

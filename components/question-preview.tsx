@@ -83,7 +83,29 @@ export function QuestionPreview({
             );
           })}
         </ol>
-      ) : showAnswer ? (
+      ) : null}
+
+      {question.type === "DISCURSIVE" ? (
+        // como a caixa de resposta aparece para o aluno; aqui é só a imagem dela, nada é enviado
+        <div className="flex flex-col gap-2" aria-label="Caixa de resposta do aluno (exemplo)">
+          <span className="font-medium">Sua resposta</span>
+          <textarea
+            rows={5}
+            disabled
+            placeholder="O aluno escreve a resposta aqui (até 5.000 caracteres)."
+            className="resize-none rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+          />
+          <span className="bg-accent text-accent-contrast inline-flex min-h-9 items-center self-start rounded-lg px-4 text-sm font-medium opacity-60">
+            Enviar resposta e ver o padrão
+          </span>
+          <span className="text-xs text-zinc-500">
+            Exemplo: o aluno responde na página da questão ou no simulado. Depois de enviar, vê o
+            padrão de resposta e dá a própria nota.
+          </span>
+        </div>
+      ) : null}
+
+      {question.type === "DISCURSIVE" && showAnswer ? (
         <section className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
           <h4 className="font-semibold">Padrão de resposta</h4>
           {question.standards.map((standard, index) => (

@@ -7,7 +7,14 @@ import {
   parseExamText,
   recalculateQuestionWarnings,
 } from "./exam-import";
-import { extractOptions, findHeaders, parseGabarito, sliceQuestionBlocks } from "./exam-text";
+import {
+  extractOptions,
+  findHeaders,
+  fixSmallCaps,
+  fixSymbolFont,
+  parseGabarito,
+  sliceQuestionBlocks,
+} from "./exam-text";
 
 const PROVA = [
   "EXAME NACIONAL DE DESEMPENHO DOS ESTUDANTES",
@@ -379,5 +386,41 @@ describe("parseGabarito em tabela", () => {
     assert.deepEqual(map.get("1"), { isAnulada: false, correctLetter: "C" });
     assert.deepEqual(map.get("2"), { isAnulada: true, correctLetter: null });
     assert.deepEqual(map.get("3"), { isAnulada: false, correctLetter: "E" });
+  });
+});
+
+describe("cabeçalho em versalete (provas até 2021)", () => {
+  it("lê QuEStãO 01 e QuEStãO diSCuRSiVa 01 como o pdftotext devolve", () => {
+    const headers = findHeaders([
+      "QuEStãO diSCuRSiVa 01",
+      "texto",
+      "QuEStãO 01",
+      "Uma questão sobre a Questão 3 do texto anterior.",
+      "QUeSTÃo 06                                    QUeSTÃo 07",
+      "QUESTÃO 09",
+    ]);
+    assert.deepEqual(
+      headers.map((header) => header.label),
+      ["D1", "1", "6", "7", "9"],
+    );
+  });
+});
+
+describe("símbolos da fonte Symbol", () => {
+  it("troca os conectivos lógicos soltos e deixa as palavras em paz", () => {
+    assert.equal(fixSymbolFont("1.a ® Ø b"), "1.a → ¬ b");
+    assert.equal(fixSymbolFont("b Ù a Øb Úb a ®Ø b"), "b ∧ a ¬b ∨b a →¬ b");
+    assert.equal(fixSymbolFont("ÚLTIMO, AÇÃO, ÍNDICE, Windows®"), "ÚLTIMO, AÇÃO, ÍNDICE, Windows®");
+  });
+});
+
+describe("versalete com letras misturadas", () => {
+  it("põe em maiúsculas os títulos e deixa nomes de verdade", () => {
+    assert.equal(fixSmallCaps("tEXtO i\nfoo\ntEXtO ii"), "TEXTO I\nfoo\nTEXTO II");
+    assert.equal(fixSmallCaps("pORQuE"), "PORQUE");
+    assert.equal(fixSmallCaps("o CArTÃo-reSPoSTA"), "o CARTÃO-RESPOSTA");
+    assert.equal(fixSmallCaps("Capítulo i"), "Capítulo I");
+    const keep = "WhatsApp SaaS IaaS McGraw buildHeap getHTTPResponse XMLHttpRequest mRNA IPv4";
+    assert.equal(fixSmallCaps(keep), keep);
   });
 });

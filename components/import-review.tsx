@@ -13,6 +13,12 @@ import {
   pageCache,
   type ReviewImage,
 } from "@/lib/import-figures";
+import {
+  type ImageAnchor,
+  paragraphLabel,
+  placeStatementImage,
+  readStatementLayout,
+} from "@/lib/image-position";
 import type { Box } from "@/lib/pdf-layout";
 import { IMAGE_MARKER } from "@/lib/pdf-layout";
 
@@ -167,6 +173,35 @@ export function ImportReview({
     const b = next.indexOf(other);
     [next[a], next[b]] = [next[b], next[a]];
     onImagesChange(next);
+  };
+
+  const statementImages = imagesFor("statement");
+  const layout = readStatementLayout(question.statementMd, statementImages.length);
+
+  /** Põe a imagem do enunciado depois do parágrafo escolhido (mexe no marcador e na ordem). */
+  const placeImage = (id: string, anchor: ImageAnchor) => {
+    const position = statementImages.findIndex((image) => image.id === id);
+    const placed = placeStatementImage(
+      question.statementMd,
+      statementImages.length,
+      position,
+      anchor,
+    );
+    if (!placed) {
+      return;
+    }
+    // as imagens primeiro: trocar as imagens remonta a prévia a partir do texto de antes, e o
+    // texto novo do enunciado tem de ser a última mudança para não se perder
+    if (placed.order.some((old, position) => old !== position)) {
+      const reordered = placed.order.map((old) => statementImages[old]);
+      let next = 0;
+      onImagesChange(
+        images.map((image) =>
+          image.label === label && image.target === "statement" ? reordered[next++] : image,
+        ),
+      );
+    }
+    updateQuestion(label, (q) => ({ ...q, statementMd: placed.statement }));
   };
 
   const insertMarker = () => {
@@ -627,6 +662,34 @@ export function ImportReview({
                             Remover
                           </button>
                         </div>
+                        {image.target === "statement" && layout ? (
+                          <label className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold">Posição no enunciado</span>
+                            <select
+                              value={String(layout.anchors[position] ?? "fim")}
+                              onChange={(event) =>
+                                placeImage(
+                                  image.id,
+                                  event.target.value === "fim" ? null : Number(event.target.value),
+                                )
+                              }
+                              className={`${FIELD} max-w-full min-w-0 flex-1 py-1 text-xs`}
+                            >
+                              <option value="-1">No começo, antes de todo o texto</option>
+                              {layout.paragraphs.map((paragraph, paragraphIndex) => (
+                                <option key={paragraphIndex} value={paragraphIndex}>
+                                  Depois de: “{paragraphLabel(paragraph)}”
+                                </option>
+                              ))}
+                              <option value="fim">No fim da questão (sem lugar marcado)</option>
+                            </select>
+                          </label>
+                        ) : image.target === "statement" ? (
+                          <span className="text-zinc-600 dark:text-zinc-400">
+                            Há um marcador no meio de uma frase: ajuste o lugar pelo texto do
+                            enunciado.
+                          </span>
+                        ) : null}
                         <input
                           value={image.caption}
                           maxLength={300}
