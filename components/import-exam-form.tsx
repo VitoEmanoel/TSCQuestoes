@@ -1,7 +1,17 @@
 "use client";
 
-import { type ChangeEvent, useActionState, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import {
+  type ChangeEvent,
+  type MouseEvent,
+  useActionState,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { importExamAction, type ImportState } from "@/app/actions/admin-import";
+import { ImportReview } from "@/components/import-review";
 import {
   buttonPrimary,
   buttonSecondary,
@@ -12,18 +22,18 @@ import {
 import {
   buildImportPreview,
   type ImportedQuestion,
-  type ImportedStandard,
   type ImportPreview,
   parseExamText,
   recalculateQuestionWarnings,
 } from "@/lib/exam-import";
+import { applyFigures, detectFigures, type ReviewImage } from "@/lib/import-figures";
+import { openPdf } from "@/lib/pdf-browser";
 
 const FIELD =
   "rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-accent focus:ring-4 focus:ring-accent/15 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
 
 type TextKey = "prova" | "gabarito" | "padrao";
 
-const LETTERS = ["A", "B", "C", "D", "E"] as const;
 const MAX_PDF_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 const TEXT_FIELDS: { key: TextKey; label: string; help: string; rows: number }[] = [
@@ -63,7 +73,15 @@ export function ImportExamForm({
     padrao: "",
   });
   const [customPreview, setCustomPreview] = useState<ImportPreview | null>(null);
-  const [expandedLabels, setExpandedLabels] = useState<Record<string, boolean>>({});
+  const [images, setImages] = useState<ReviewImage[]>([]);
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [pagesByLabel, setPagesByLabel] = useState<Record<string, number[]>>({});
+  const [figureStatus, setFigureStatus] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const pdfRef = useRef<PDFDocumentProxy | null>(null);
+  const imagesRef = useRef<ReviewImage[]>([]);
+  const router = useRouter();
   const [changedSincePreview, setChangedSincePreview] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [loadingPdfField, setLoadingPdfField] = useState<TextKey | null>(null);
@@ -74,18 +92,72 @@ export function ImportExamForm({
     setChangedSincePreview(true);
   };
 
-  const applyExtractedText = (key: TextKey, extractedText: string) => {
+  const replaceImages = (next: ReviewImage[]) => {
+    const kept = new Set(next.map((image) => image.id));
+    for (const image of imagesRef.current) {
+      if (!kept.has(image.id)) {
+        URL.revokeObjectURL(image.url);
+      }
+    }
+    imagesRef.current = next;
+    setImages(next);
+  };
+
+  const applyExtractedText = (key: TextKey, extractedText: string): ImportedQuestion[] | null => {
     const nextTexts = { ...texts, [key]: extractedText };
     setTexts(nextTexts);
     if (nextTexts.prova.trim().length > 0) {
       const parsed = parseExamText(nextTexts);
       if (parsed.questions.length > 0) {
-        setCustomPreview(buildImportPreview(parsed));
+        // um texto novo da prova troca as figuras (elas vêm do PDF novo)
+        const figures = key === "prova" ? [] : imagesRef.current;
+        if (key === "prova") {
+          replaceImages([]);
+        }
+        const questions = applyFigures(parsed.questions, figures);
+        setCustomPreview(buildImportPreview({ questions, warnings: parsed.warnings }));
         setChangedSincePreview(false);
-        return;
+        return questions;
       }
     }
     setChangedSincePreview(true);
+    return null;
+  };
+
+  // lê o PDF da prova no navegador: guarda para o recorte manual e recorta as figuras achadas
+  const readFigures = async (file: File, questions: ImportedQuestion[] | null) => {
+    setFigureStatus("Procurando figuras no PDF da prova…");
+    try {
+      const doc = await openPdf(file);
+      void pdfRef.current?.destroy();
+      pdfRef.current = doc;
+      setPdf(doc);
+      if (!questions) {
+        setFigureStatus(null);
+        return;
+      }
+      const found = await detectFigures(doc, questions);
+      replaceImages(found.images);
+      setPagesByLabel(found.pagesByLabel);
+      setCustomPreview((current) =>
+        current
+          ? buildImportPreview({
+              questions: applyFigures(current.questions, found.images),
+              warnings: current.warnings,
+            })
+          : current,
+      );
+      const withFigures = new Set(found.images.map((image) => image.label)).size;
+      setFigureStatus(
+        found.images.length > 0
+          ? `${found.images.length} figuras recortadas do PDF automaticamente, em ${withFigures} questões. Confira cada uma: tabelas e gráficos desenhados como texto não são figuras e podem precisar de recorte à mão.`
+          : "Nenhuma figura encontrada no PDF. Se alguma questão tiver desenho, use “Recortar do PDF”.",
+      );
+    } catch {
+      setFigureStatus(
+        "Não consegui ler as figuras do PDF neste navegador. Ainda dá para enviar imagens à mão.",
+      );
+    }
   };
 
   const loadFile = (key: TextKey) => async (event: ChangeEvent<HTMLInputElement>) => {
@@ -119,7 +191,10 @@ export function ImportExamForm({
           return;
         }
         setLoadedFiles((current) => ({ ...current, [key]: file.name }));
-        applyExtractedText(key, payload.text);
+        const questions = applyExtractedText(key, payload.text);
+        if (key === "prova") {
+          void readFigures(file, questions);
+        }
       } catch {
         setFileError(`Falha ao enviar o PDF “${file.name}”.`);
       } finally {
@@ -137,8 +212,69 @@ export function ImportExamForm({
     applyExtractedText(key, await file.text());
   };
 
-  const preview = customPreview ?? state.preview;
-  const canCreate = Boolean(preview) && !changedSincePreview && !pending && !loadingPdfField;
+  // a análise pelo servidor não conhece as figuras: põe os marcadores delas na prévia
+  const preview = useMemo(() => {
+    if (customPreview || !state.preview || images.length === 0) {
+      return customPreview ?? state.preview;
+    }
+    return buildImportPreview({
+      questions: applyFigures(state.preview.questions, images),
+      warnings: state.preview.warnings,
+    });
+  }, [customPreview, state.preview, images]);
+  const canCreate =
+    Boolean(preview) && !changedSincePreview && !pending && !loadingPdfField && !creating;
+
+  const changeImages = (next: ReviewImage[]) => {
+    replaceImages(next);
+    if (preview) {
+      setCustomPreview(
+        buildImportPreview({
+          questions: applyFigures(preview.questions, next),
+          warnings: preview.warnings,
+        }),
+      );
+    }
+  };
+
+  // com figuras, a prova vai pela rota de envio de arquivos (o formulário só leva texto)
+  const createWithImages = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (images.length === 0 || !preview) {
+      return;
+    }
+    event.preventDefault();
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const body = new FormData();
+      body.append("ano", year);
+      body.append("curso", course);
+      body.append("questoes", JSON.stringify(preview.questions));
+      body.append(
+        "imagens",
+        JSON.stringify(
+          images.map(({ id, label, target, caption }) => ({ id, label, target, caption })),
+        ),
+      );
+      for (const image of images) {
+        body.append(`arquivo-${image.id}`, image.blob);
+      }
+      const response = await fetch("/admin/provas/importar", { method: "POST", body });
+      const payload = (await response.json().catch(() => null)) as {
+        examId?: string;
+        error?: string;
+      } | null;
+      if (!response.ok || !payload?.examId) {
+        setCreateError(payload?.error ?? "Não foi possível criar a prova.");
+        setCreating(false);
+        return;
+      }
+      router.push(`/admin/provas/${payload.examId}?importada=1`);
+    } catch {
+      setCreateError("Falha ao enviar a prova. Verifique a conexão e tente de novo.");
+      setCreating(false);
+    }
+  };
 
   const updateQuestion = (
     label: string,
@@ -163,72 +299,6 @@ export function ImportExamForm({
         warnings: preview.warnings,
       }),
     );
-  };
-
-  const selectCorrectLetter = (label: string, letter: string) => {
-    updateQuestion(label, (question) => ({
-      ...question,
-      status: "VALID",
-      options: question.options.map((opt) => ({
-        ...opt,
-        isCorrect: opt.letter === letter,
-      })),
-    }));
-  };
-
-  const toggleAnulada = (label: string) => {
-    updateQuestion(label, (question) => {
-      const nextStatus = question.status === "ANULADA" ? "VALID" : "ANULADA";
-      return {
-        ...question,
-        status: nextStatus,
-        options:
-          nextStatus === "ANULADA"
-            ? question.options.map((opt) => ({ ...opt, isCorrect: false }))
-            : question.options,
-      };
-    });
-  };
-
-  const updateOptionText = (label: string, letter: string, textMd: string) => {
-    updateQuestion(label, (question) => ({
-      ...question,
-      options: question.options.map((opt) => (opt.letter === letter ? { ...opt, textMd } : opt)),
-    }));
-  };
-
-  const updateStandardItem = (
-    label: string,
-    stdIndex: number,
-    patch: Partial<ImportedStandard>,
-  ) => {
-    updateQuestion(label, (question) => ({
-      ...question,
-      standards: question.standards.map((std, idx) =>
-        idx === stdIndex ? { ...std, ...patch } : std,
-      ),
-    }));
-  };
-
-  const addStandardItem = (label: string) => {
-    updateQuestion(label, (question) => ({
-      ...question,
-      standards: [...question.standards, { subItem: null, maxScore: null, criteriaMd: "" }],
-    }));
-  };
-
-  const removeStandardItem = (label: string, stdIndex: number) => {
-    updateQuestion(label, (question) => ({
-      ...question,
-      standards:
-        question.standards.length > 1
-          ? question.standards.filter((_, idx) => idx !== stdIndex)
-          : question.standards,
-    }));
-  };
-
-  const toggleExpanded = (label: string) => {
-    setExpandedLabels((current) => ({ ...current, [label]: !current[label] }));
   };
 
   return (
@@ -367,9 +437,10 @@ export function ImportExamForm({
           name="etapa"
           value="criar"
           disabled={!canCreate}
+          onClick={createWithImages}
           className={`${buttonPrimary} disabled:opacity-50`}
         >
-          Criar prova como rascunho
+          {creating ? "Criando a prova…" : "Criar prova como rascunho"}
         </button>
         {preview && changedSincePreview ? (
           <span className="text-alert text-sm">
@@ -379,325 +450,21 @@ export function ImportExamForm({
       </div>
 
       <div aria-live="polite" className="flex flex-col gap-3">
-        {fileError || state.error ? (
+        {fileError || createError || state.error ? (
           <p role="alert" className={textError}>
-            {fileError ?? state.error}
+            {fileError ?? createError ?? state.error}
           </p>
         ) : null}
         {preview ? (
-          <section className={`${panel} flex flex-col gap-4`}>
-            <div className="flex flex-col gap-1">
-              <h2 className="text-lg font-semibold">Prévia da separação (editável)</h2>
-              <p className="text-sm">
-                {preview.total} questões encontradas: {preview.objectives} objetivas e{" "}
-                {preview.discursives} discursivas
-                {preview.anuladas > 0 ? `, ${preview.anuladas} anuladas no gabarito` : ""}.{" "}
-                {preview.withWarnings > 0
-                  ? `${preview.withWarnings} precisam de atenção na revisão.`
-                  : "Nenhum aviso."}
-              </p>
-              <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                Você já pode clicar na letra <strong>A–E</strong> de cada questão objetiva para
-                sinalizar a resposta correta (ou marcar como <strong>Anulada</strong>) e clicar em{" "}
-                <strong>Editar na prévia</strong> para corrigir enunciado, alternativas ou padrão de
-                resposta antes de criar a prova.
-              </p>
-            </div>
-            {preview.warnings.map((warning) => (
-              <p key={warning} className="text-alert text-sm">
-                {warning}
-              </p>
-            ))}
-            <ol className="flex flex-col gap-2 text-sm">
-              {preview.rows.map((row, index) => {
-                const question = preview.questions[index];
-                const isExpanded = Boolean(expandedLabels[row.label]);
-                return (
-                  <li
-                    key={row.label}
-                    className={`flex flex-col gap-2 rounded-lg border p-3 ${
-                      row.warnings.length > 0
-                        ? "border-alert/40 bg-alert/10"
-                        : "border-zinc-200 dark:border-zinc-800"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                        <strong>{row.label}</strong>
-                        <span className="text-zinc-600 dark:text-zinc-400">
-                          {row.type === "OBJECTIVE" ? "Objetiva" : "Discursiva"}
-                          {row.type === "OBJECTIVE"
-                            ? row.anulada
-                              ? " · anulada"
-                              : row.correct
-                                ? ` · correta ${row.correct}`
-                                : " · sem correta"
-                            : ` · ${row.standards} ${row.standards === 1 ? "item" : "itens"} de padrão`}
-                        </span>
-                        {!isExpanded ? (
-                          <span className="min-w-0 truncate text-zinc-500">{row.excerpt}</span>
-                        ) : null}
-                      </span>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {question && question.type === "OBJECTIVE" ? (
-                          <div
-                            role="group"
-                            aria-label={`Gabarito da questão ${row.label}`}
-                            className="flex flex-wrap items-center gap-1"
-                          >
-                            {LETTERS.map((letter) => {
-                              const isSelected = !row.anulada && row.correct === letter;
-                              return (
-                                <button
-                                  key={letter}
-                                  type="button"
-                                  onClick={() => selectCorrectLetter(row.label, letter)}
-                                  aria-pressed={isSelected}
-                                  title={`Marcar alternativa ${letter} como correta na questão ${row.label}`}
-                                  className={`min-h-8 min-w-8 rounded-md border px-2 py-1 text-xs font-semibold transition-colors ${
-                                    isSelected
-                                      ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
-                                      : "border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                                  }`}
-                                >
-                                  {isSelected ? `✓ ${letter}` : letter}
-                                </button>
-                              );
-                            })}
-                            <button
-                              type="button"
-                              onClick={() => toggleAnulada(row.label)}
-                              aria-pressed={row.anulada}
-                              className={`min-h-8 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
-                                row.anulada
-                                  ? "border-amber-600 bg-amber-600 text-white"
-                                  : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                              }`}
-                            >
-                              Anulada
-                            </button>
-                          </div>
-                        ) : null}
-
-                        <button
-                          type="button"
-                          onClick={() => toggleExpanded(row.label)}
-                          aria-expanded={isExpanded}
-                          className={buttonSmallSecondary}
-                        >
-                          {isExpanded ? "Fechar edição" : "Editar na prévia"}
-                        </button>
-                      </div>
-                    </div>
-
-                    {row.warnings.map((warning) => (
-                      <span key={warning} className="text-alert text-xs font-medium">
-                        {warning}
-                      </span>
-                    ))}
-
-                    {isExpanded && question ? (
-                      <div className="mt-2 flex flex-col gap-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <label className="flex flex-col gap-1 text-xs">
-                            <span className="font-semibold">Área</span>
-                            <select
-                              value={question.area}
-                              onChange={(event) =>
-                                updateQuestion(row.label, (q) => ({
-                                  ...q,
-                                  area: event.target.value as ImportedQuestion["area"],
-                                }))
-                              }
-                              className={FIELD}
-                            >
-                              <option value="FORMACAO_GERAL">Formação Geral</option>
-                              <option value="COMPONENTE_ESPECIFICO">Componente Específico</option>
-                            </select>
-                          </label>
-                          <label className="flex flex-col gap-1 text-xs">
-                            <span className="font-semibold">Situação</span>
-                            <select
-                              value={question.status}
-                              onChange={(event) => {
-                                const nextStatus = event.target.value as "VALID" | "ANULADA";
-                                updateQuestion(row.label, (q) => ({
-                                  ...q,
-                                  status: nextStatus,
-                                  options:
-                                    nextStatus === "ANULADA"
-                                      ? q.options.map((opt) => ({ ...opt, isCorrect: false }))
-                                      : q.options,
-                                }));
-                              }}
-                              className={FIELD}
-                            >
-                              <option value="VALID">Válida</option>
-                              <option value="ANULADA">Anulada pelo INEP</option>
-                            </select>
-                          </label>
-                        </div>
-
-                        <label className="flex flex-col gap-1 text-xs">
-                          <span className="font-semibold">Enunciado da questão {row.label}</span>
-                          <textarea
-                            rows={6}
-                            value={question.statementMd}
-                            onChange={(event) =>
-                              updateQuestion(row.label, (q) => ({
-                                ...q,
-                                statementMd: event.target.value,
-                              }))
-                            }
-                            className={`${FIELD} font-mono text-xs leading-relaxed`}
-                          />
-                        </label>
-
-                        {question.type === "OBJECTIVE" ? (
-                          <div className="flex flex-col gap-2">
-                            <span className="text-xs font-semibold">
-                              Alternativas (clique na letra para sinalizar a resposta correta)
-                            </span>
-                            {question.options.map((opt) => (
-                              <div
-                                key={opt.letter}
-                                className={`flex items-start gap-2 rounded-lg border p-2 ${
-                                  opt.isCorrect
-                                    ? "border-emerald-600 bg-emerald-50/60 dark:border-emerald-500 dark:bg-emerald-950/30"
-                                    : "border-zinc-200 dark:border-zinc-800"
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => selectCorrectLetter(row.label, opt.letter)}
-                                  aria-pressed={opt.isCorrect}
-                                  className={`min-h-9 min-w-20 shrink-0 rounded-md border px-2 py-1 text-xs font-semibold transition-colors ${
-                                    opt.isCorrect
-                                      ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950"
-                                      : "border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-                                  }`}
-                                >
-                                  {opt.isCorrect
-                                    ? `✓ ${opt.letter} (Certa)`
-                                    : `Marcar ${opt.letter}`}
-                                </button>
-                                <textarea
-                                  rows={2}
-                                  value={opt.textMd}
-                                  onChange={(event) =>
-                                    updateOptionText(row.label, opt.letter, event.target.value)
-                                  }
-                                  aria-label={`Texto da alternativa ${opt.letter} da questão ${row.label}`}
-                                  className={`${FIELD} w-full text-xs`}
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="flex flex-col gap-3">
-                            <label className="flex max-w-48 flex-col gap-1 text-xs">
-                              <span className="font-semibold">Valor total (pontos)</span>
-                              <input
-                                type="number"
-                                step="0.1"
-                                min="0"
-                                max="100"
-                                value={question.valuePoints ?? ""}
-                                onChange={(event) => {
-                                  const raw = event.target.value;
-                                  updateQuestion(row.label, (q) => ({
-                                    ...q,
-                                    valuePoints: raw === "" ? null : Number(raw),
-                                  }));
-                                }}
-                                className={FIELD}
-                              />
-                            </label>
-                            <div className="flex flex-col gap-2">
-                              <span className="text-xs font-semibold">Padrão de resposta</span>
-                              {question.standards.map((std, stdIndex) => (
-                                <div
-                                  key={stdIndex}
-                                  className="flex flex-col gap-2 rounded-lg border border-zinc-200 p-2.5 dark:border-zinc-800"
-                                >
-                                  <div className="flex flex-wrap items-end gap-2">
-                                    <label className="flex flex-col gap-1 text-xs">
-                                      <span>Subitem</span>
-                                      <input
-                                        value={std.subItem ?? ""}
-                                        maxLength={1}
-                                        placeholder="a"
-                                        onChange={(event) =>
-                                          updateStandardItem(row.label, stdIndex, {
-                                            subItem:
-                                              event.target.value.trim().toLowerCase() || null,
-                                          })
-                                        }
-                                        className={`${FIELD} w-16`}
-                                      />
-                                    </label>
-                                    <label className="flex flex-col gap-1 text-xs">
-                                      <span>Pontos</span>
-                                      <input
-                                        type="number"
-                                        step="0.1"
-                                        min="0"
-                                        max="100"
-                                        value={std.maxScore ?? ""}
-                                        onChange={(event) => {
-                                          const raw = event.target.value;
-                                          updateStandardItem(row.label, stdIndex, {
-                                            maxScore: raw === "" ? null : Number(raw),
-                                          });
-                                        }}
-                                        className={`${FIELD} w-24`}
-                                      />
-                                    </label>
-                                    {question.standards.length > 1 ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => removeStandardItem(row.label, stdIndex)}
-                                        className={buttonSmallSecondary}
-                                      >
-                                        Remover subitem
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                  <textarea
-                                    rows={4}
-                                    value={std.criteriaMd}
-                                    onChange={(event) =>
-                                      updateStandardItem(row.label, stdIndex, {
-                                        criteriaMd: event.target.value,
-                                      })
-                                    }
-                                    aria-label={`Critério do item ${stdIndex + 1} da questão ${row.label}`}
-                                    className={`${FIELD} font-mono text-xs leading-relaxed`}
-                                  />
-                                </div>
-                              ))}
-                              <button
-                                type="button"
-                                onClick={() => addStandardItem(row.label)}
-                                className={`${buttonSmallSecondary} self-start`}
-                              >
-                                Adicionar subitem
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              Tudo entra como rascunho com as edições e respostas corretas marcadas acima. Figuras
-              são adicionadas depois, no editor de cada questão, antes de publicar.
-            </p>
-          </section>
+          <ImportReview
+            preview={preview}
+            images={images}
+            onImagesChange={changeImages}
+            updateQuestion={updateQuestion}
+            pdf={pdf}
+            pagesByLabel={pagesByLabel}
+            figureStatus={figureStatus}
+          />
         ) : null}
       </div>
     </form>

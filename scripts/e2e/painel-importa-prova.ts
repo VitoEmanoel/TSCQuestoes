@@ -402,7 +402,7 @@ async function main() {
           orderBy: [{ subItem: "asc" }, { id: "asc" }],
           include: { assets: { orderBy: { position: "asc" } } },
         },
-        assets: { where: { answerStandardId: null }, orderBy: { position: "asc" } },
+        assets: { where: { answerStandardId: null, optionId: null }, orderBy: { position: "asc" } },
         tags: { include: { topic: true } },
       },
     });

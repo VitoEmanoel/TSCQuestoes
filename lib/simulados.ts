@@ -276,11 +276,21 @@ export async function simuladoQuestion(questionId: string) {
       statementMd: true,
       valuePoints: true,
       assets: {
-        where: { answerStandardId: null },
+        where: { answerStandardId: null, optionId: null },
         orderBy: [{ position: "asc" }, { filePath: "asc" }],
         select: { filePath: true, caption: true },
       },
-      options: { orderBy: { letter: "asc" }, select: { letter: true, textMd: true } },
+      options: {
+        orderBy: { letter: "asc" },
+        select: {
+          letter: true,
+          textMd: true,
+          assets: {
+            orderBy: [{ position: "asc" }, { filePath: "asc" }],
+            select: { filePath: true, caption: true },
+          },
+        },
+      },
     },
   });
 }

@@ -1,5 +1,6 @@
 import "server-only";
 import type { QuestionArea, QuestionStatus } from "@prisma/client";
+import { isValidOptionLetters } from "@/lib/option-letters";
 import { prisma } from "@/lib/prisma";
 import { parseRichText } from "@/lib/rich-text";
 
@@ -78,7 +79,15 @@ export async function adminQuestion(id: string) {
       exam: { select: { year: true } },
       options: {
         orderBy: { letter: "asc" },
-        select: { letter: true, textMd: true, isCorrect: true },
+        select: {
+          letter: true,
+          textMd: true,
+          isCorrect: true,
+          assets: {
+            orderBy: [{ position: "asc" }, { filePath: "asc" }],
+            select: { filePath: true, caption: true },
+          },
+        },
       },
       answerStandards: {
         orderBy: [{ subItem: "asc" }, { id: "asc" }],
@@ -95,7 +104,7 @@ export async function adminQuestion(id: string) {
         },
       },
       assets: {
-        where: { answerStandardId: null },
+        where: { answerStandardId: null, optionId: null },
         orderBy: [{ position: "asc" }, { filePath: "asc" }],
         select: { id: true, filePath: true, caption: true },
       },
@@ -138,8 +147,6 @@ export type SaveOutcome =
   | { status: "stale" }
   | { status: "invalid"; message: string };
 
-const LETTERS = ["A", "B", "C", "D", "E"];
-
 class SaveRejected extends Error {}
 
 export async function saveQuestion(input: QuestionInput): Promise<SaveOutcome> {
@@ -156,11 +163,18 @@ export async function saveQuestion(input: QuestionInput): Promise<SaveOutcome> {
       }
       const isObjective = current.type === "OBJECTIVE";
       if (isObjective) {
-        if (
-          input.options.length !== LETTERS.length ||
-          input.options.some((option, index) => option.letter !== LETTERS[index])
-        ) {
-          throw new SaveRejected("A objetiva precisa das alternativas A, B, C, D e E.");
+        // a objetiva guarda as alternativas que já tem (A a D ou A a E); o editor só muda o texto
+        const stored = await tx.option.findMany({
+          where: { questionId: input.questionId },
+          orderBy: { letter: "asc" },
+          select: { letter: true },
+        });
+        const storedLetters = stored.map((option) => option.letter);
+        const letters = input.options.map((option) => option.letter);
+        if (!isValidOptionLetters(letters) || letters.join("") !== storedLetters.join("")) {
+          throw new SaveRejected(
+            `A objetiva precisa das alternativas ${storedLetters.join(", ") || "A a D"}.`,
+          );
         }
         if (input.status === "VALID" && !input.correctLetter) {
           throw new SaveRejected(

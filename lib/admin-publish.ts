@@ -19,7 +19,7 @@ async function candidate(tx: Prisma.TransactionClient, questionId: string) {
       reviewedAt: true,
       options: { select: { letter: true, textMd: true, isCorrect: true } },
       _count: { select: { answerStandards: true, tags: true } },
-      assets: { where: { answerStandardId: null }, select: { id: true } },
+      assets: { where: { answerStandardId: null, optionId: null }, select: { id: true } },
     },
   });
   if (!question) {

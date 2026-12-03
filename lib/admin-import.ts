@@ -8,11 +8,22 @@ export const DEFAULT_COURSE = "Tecnologia em Análise e Desenvolvimento de Siste
 
 export type CreateExamOutcome = { status: "ok"; examId: string } | { status: "exists" };
 
+/** Imagem já gravada em disco (storeUpload), para ligar a uma questão nova: no enunciado ou numa alternativa. */
+export type ImportImage = {
+  label: string;
+  /** "statement" = enunciado; letra = alternativa */
+  target: string;
+  filePath: string;
+  caption: string | null;
+};
+
 export async function createExamFromImport(input: {
   year: number;
   course: string;
   questions: ImportedQuestion[];
+  images?: ImportImage[];
 }): Promise<CreateExamOutcome> {
+  const images = input.images ?? [];
   const formacaoGeral = await prisma.topic.findUnique({
     where: { name: "Formação Geral" },
     select: { id: true },
@@ -51,6 +62,30 @@ export async function createExamFromImport(input: {
                 questionId: created.id,
               })),
             });
+          }
+          const own = images.filter((image) => image.label === question.label);
+          if (own.length > 0) {
+            const options = await tx.option.findMany({
+              where: { questionId: created.id },
+              select: { id: true, letter: true },
+            });
+            const optionId = new Map(options.map((option) => [option.letter, option.id]));
+            const positions = new Map<string, number>();
+            for (const image of own) {
+              const position = positions.get(image.target) ?? 0;
+              positions.set(image.target, position + 1);
+              await tx.asset.create({
+                data: {
+                  questionId: created.id,
+                  optionId:
+                    image.target === "statement" ? null : (optionId.get(image.target) ?? null),
+                  kind: "upload",
+                  filePath: image.filePath,
+                  caption: image.caption,
+                  position,
+                },
+              });
+            }
           }
           if (question.area === "FORMACAO_GERAL" && formacaoGeral) {
             await tx.questionTag.create({

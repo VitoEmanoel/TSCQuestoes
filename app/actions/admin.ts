@@ -10,12 +10,12 @@ import {
 } from "@/lib/admin-questions";
 import { isAdmin } from "@/lib/dal";
 import { formText } from "@/lib/form-input";
+import { isValidOptionLetters, OPTION_LETTERS } from "@/lib/option-letters";
 import { AREA_LABEL } from "@/lib/questions";
 
 export type QuestionEditorState = { error?: string };
 
 const STATUSES = ["VALID", "ANULADA"] as const;
-const LETTERS = ["A", "B", "C", "D", "E"];
 
 function text(formData: FormData, name: string): string {
   return formText(formData, name).replace(/\r\n/g, "\n");
@@ -60,22 +60,20 @@ function parse(formData: FormData): QuestionInput | string {
   if (valuePoints === undefined) {
     return `O valor da questão vai de 0 a ${LIMITS.points}.`;
   }
-  const optionTexts = LETTERS.map((letter) => ({
-    letter,
-    present: formData.has(`option_${letter}`),
-    textMd: text(formData, `option_${letter}`).trim(),
-  }));
-  const hasOptions = optionTexts.some((option) => option.present);
+  // o editor manda só as alternativas que a questão tem: A a D ou A a E
+  const optionTexts = OPTION_LETTERS.filter((letter) => formData.has(`option_${letter}`)).map(
+    (letter) => ({ letter, textMd: text(formData, `option_${letter}`).trim() }),
+  );
+  const hasOptions = optionTexts.length > 0;
+  if (hasOptions && !isValidOptionLetters(optionTexts.map((option) => option.letter))) {
+    return "As alternativas precisam ir de A a D (ou de A a E).";
+  }
   if (
-    hasOptions &&
-    optionTexts.some(
-      (option) =>
-        !option.present || option.textMd.length === 0 || option.textMd.length > LIMITS.option,
-    )
+    optionTexts.some((option) => option.textMd.length === 0 || option.textMd.length > LIMITS.option)
   ) {
     return `Cada alternativa precisa ter entre 1 e ${LIMITS.option} caracteres.`;
   }
-  if (correct !== "" && !LETTERS.includes(correct)) {
+  if (correct !== "" && !optionTexts.some((option) => option.letter === correct)) {
     return "Alternativa correta inválida.";
   }
   const ids = texts(formData, "standardId");

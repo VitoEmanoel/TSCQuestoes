@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { ExamBadge } from "@/components/exam-badge";
 import { formatMinutes, SimuladoBadge } from "@/components/simulado-badge";
 import { SimuladoTimer } from "@/components/simulado-timer";
+import { OptionContent } from "@/components/option-content";
 import { RichText } from "@/components/rich-text";
 import { SimuladoAnswerForm } from "@/components/simulado-answer-form";
 import { resolveAssets } from "@/lib/assets";
@@ -146,7 +147,7 @@ export default async function SimuladoPage(props: PageProps<"/simulados/[id]">) 
             question.type === "OBJECTIVE"
               ? question.options.map((option) => ({
                   letter: option.letter,
-                  content: <RichText source={option.textMd} />,
+                  content: <OptionContent textMd={option.textMd} assets={option.assets} />,
                 }))
               : null
           }

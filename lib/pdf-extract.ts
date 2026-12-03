@@ -23,7 +23,9 @@ export function isPdfBuffer(bytes: Buffer): boolean {
 }
 
 async function runCommand(cmd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync(cmd, args, {
+  // o stdout é lido como UTF-8; o pdftotext do Windows (xpdf) sai em Latin-1 se não for pedido
+  const fullArgs = cmd === "pdftotext" ? ["-enc", "UTF-8", ...args] : args;
+  const { stdout } = await execFileAsync(cmd, fullArgs, {
     encoding: "utf-8",
     timeout: 30_000,
     maxBuffer: 16 * 1024 * 1024,

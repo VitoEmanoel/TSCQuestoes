@@ -1,10 +1,10 @@
 import "server-only";
 import { Prisma, type QuestionArea, type QuestionType } from "@prisma/client";
+import { FIRST_YEAR_WITH_FOUR_OPTIONS, lettersFor } from "@/lib/option-letters";
 import { prisma } from "@/lib/prisma";
 import { deleteUpload } from "@/lib/uploads";
 
 export const LABEL_PATTERN = /^[A-Z]{0,2}\d{1,3}$/;
-const LETTERS = ["A", "B", "C", "D", "E"];
 
 export function normalizeLabel(raw: string): string | null {
   const label = raw.trim().toUpperCase().replace(/\s+/g, "");
@@ -25,8 +25,8 @@ export async function createQuestion(input: {
 }): Promise<CreateOutcome> {
   try {
     return await prisma.$transaction(async (tx) => {
-      const exam = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "Exam" WHERE id = ${input.examId} FOR UPDATE`;
+      const exam = await tx.$queryRaw<{ id: string; year: number }[]>`
+        SELECT id, year FROM "Exam" WHERE id = ${input.examId} FOR UPDATE`;
       if (exam.length === 0) {
         return { status: "missing" } as const;
       }
@@ -49,8 +49,20 @@ export async function createQuestion(input: {
         select: { id: true },
       });
       if (input.type === "OBJECTIVE") {
+        // mesma quantidade de alternativas das outras objetivas da prova; sem nenhuma, pelo ano
+        const sibling = await tx.question.findFirst({
+          where: { examId: input.examId, type: "OBJECTIVE", id: { not: question.id } },
+          select: { _count: { select: { options: true } } },
+        });
+        const siblingCount = sibling?._count.options;
+        const count =
+          siblingCount === 4 || siblingCount === 5
+            ? siblingCount
+            : exam[0].year >= FIRST_YEAR_WITH_FOUR_OPTIONS
+              ? 4
+              : 5;
         await tx.option.createMany({
-          data: LETTERS.map((letter) => ({
+          data: lettersFor(count).map((letter) => ({
             questionId: question.id,
             letter,
             textMd: "",

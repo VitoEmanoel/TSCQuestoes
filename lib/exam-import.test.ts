@@ -231,3 +231,137 @@ describe("parseExamText", () => {
     assert.equal(savedQ1.options.find((opt) => opt.isCorrect)?.letter, "B");
   });
 });
+
+// Formato do ENADE de 2025 em diante: 4 alternativas, discursiva sem número, Formação Geral de 1 a 15,
+// gabarito em tabela e microtexto de segurança nas páginas.
+const PROVA_2025 = [
+  "Partes                      Tipo        Número das questões",
+  "Formação Geral              Objetivas   01 a 15",
+  "ENADE2025ENADE2025ENADE2025ENADE2025ENADE2025EN",
+  "QUESTÃO 01",
+  "A partir do texto, assinale a opção correta.",
+  "A\t  Primeira opção.",
+  "B\t  Segunda opção,",
+  "   que continua.",
+  "C\t  Terceira opção.",
+  "D\t  Quarta opção. NADE2025ENADE2025ENADE2",
+  "ENADE2025ENADE2025ENADE2025ENADE2025ENADE2025EN",
+  "2                                   FORMAÇÃO GERAL",
+  "R33012025 - 33_Logistica.indb 2  08/10/2025 17:29:08",
+  "*R330120252*",
+  "QUESTÃO DISCURSIVA",
+  "Descreva a solução. (valor: 10,0 pontos)",
+  "QUESTÃO 16",
+  "E então, assinale a opção correta.",
+  "A um",
+  "B dois",
+  "C três",
+  "D quatro",
+  "E o texto do D continuava nesta linha.",
+  "16                                  LOGÍSTICA",
+  "QUESTÃO 17",
+  "Escolha.",
+  "  A primeira",
+  "  B segunda",
+  "  C terceira",
+  "  D quarta",
+  "LOGÍSTICA                           17",
+  "QUESTÃO 18",
+  "Outra.",
+  "A a",
+  "B b",
+  "C c",
+  "D d",
+  "18                                  LOGÍSTICA",
+].join("\n");
+
+const GABARITO_2025 = [
+  "Gabarito Definitivo",
+  "1 2 3 4 5",
+  "C A D B C",
+  "16 17 18 19 20",
+  "B  B  ANULADO D A",
+].join("\n");
+
+describe("parseExamText no formato de 2025 em diante", () => {
+  const result = parseExamText({ prova: PROVA_2025, gabarito: GABARITO_2025, padrao: "" });
+  const byLabel = new Map(result.questions.map((question) => [question.label, question]));
+
+  it("acha a discursiva sem número e usa a capa para a Formação Geral (1 a 15)", () => {
+    assert.deepEqual(
+      result.questions.map((question) => [question.label, question.type, question.area]),
+      [
+        ["1", "OBJECTIVE", "FORMACAO_GERAL"],
+        ["D1", "DISCURSIVE", "COMPONENTE_ESPECIFICO"],
+        ["16", "OBJECTIVE", "COMPONENTE_ESPECIFICO"],
+        ["17", "OBJECTIVE", "COMPONENTE_ESPECIFICO"],
+        ["18", "OBJECTIVE", "COMPONENTE_ESPECIFICO"],
+      ],
+    );
+    assert.equal(byLabel.get("D1")!.valuePoints, 10);
+  });
+
+  it("lê 4 alternativas (A a D), com tabulação, sem microtexto, rodapé nem código de barras", () => {
+    const question = byLabel.get("1")!;
+    assert.equal(question.statementMd, "A partir do texto, assinale a opção correta.");
+    assert.deepEqual(
+      question.options.map((option) => [option.letter, option.textMd, option.isCorrect]),
+      [
+        ["A", "Primeira opção.", false],
+        ["B", "Segunda opção, que continua.", false],
+        ["C", "Terceira opção.", true],
+        ["D", "Quarta opção.", false],
+      ],
+    );
+    assert.deepEqual(question.warnings, []);
+  });
+
+  it("numa prova de 4 alternativas, linha que começa com “E ” continua a D", () => {
+    const question = byLabel.get("16")!;
+    assert.equal(question.options.length, 4);
+    assert.equal(question.options[3].textMd, "quatro E o texto do D continuava nesta linha.");
+  });
+
+  it("aceita alternativas recuadas (coluna de página em duas colunas)", () => {
+    const question = byLabel.get("17")!;
+    assert.deepEqual(
+      question.options.map((option) => option.textMd),
+      ["primeira", "segunda", "terceira", "quarta"],
+    );
+  });
+
+  it("lê o gabarito em tabela, com ANULADO", () => {
+    assert.equal(byLabel.get("16")!.options.find((option) => option.isCorrect)?.letter, "B");
+    assert.equal(byLabel.get("17")!.options.find((option) => option.isCorrect)?.letter, "B");
+    assert.equal(byLabel.get("18")!.status, "ANULADA");
+    assert.ok(byLabel.get("18")!.options.every((option) => !option.isCorrect));
+  });
+
+  it("a prévia editada mantém as 4 alternativas", () => {
+    const parsed = parseEditedImportQuestions(JSON.stringify(result.questions));
+    assert.ok(Array.isArray(parsed));
+    assert.deepEqual(
+      parsed.find((question) => question.label === "1")!.options.map((option) => option.letter),
+      ["A", "B", "C", "D"],
+    );
+  });
+
+  it("padrão de resposta sem cabeçalho vai para a única discursiva", () => {
+    const withStandard = parseExamText({
+      prova: PROVA_2025,
+      gabarito: GABARITO_2025,
+      padrao: "PADRÃO DE RESPOSTA\nO estudante deve propor X.",
+    });
+    const question = withStandard.questions.find((item) => item.label === "D1")!;
+    assert.equal(question.standards[0].criteriaMd, "O estudante deve propor X.");
+  });
+});
+
+describe("parseGabarito em tabela", () => {
+  it("lê números e letras em linhas alternadas", () => {
+    const map = parseGabarito("Gabarito Definitivo\n\n1 2 3\n\nC ANULADA E\n");
+    assert.deepEqual(map.get("1"), { isAnulada: false, correctLetter: "C" });
+    assert.deepEqual(map.get("2"), { isAnulada: true, correctLetter: null });
+    assert.deepEqual(map.get("3"), { isAnulada: false, correctLetter: "E" });
+  });
+});
