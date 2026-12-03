@@ -72,9 +72,20 @@ export function removePageFurniture(lines: string[]): string[] {
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   }
+  const footers = [...counts].filter(([, count]) => count >= FOOTER_MIN_REPEATS).map(([n]) => n);
   return stripped.map((line) => {
     const name = footerName(line);
-    return name && (counts.get(name) ?? 0) >= FOOTER_MIN_REPEATS ? "" : line;
+    if (name && footers.includes(name)) {
+      return "";
+    }
+    // o recorte das duas colunas parte o rodapé: sobra "TECNOLOGIA EM REDE" sem o número da página
+    const piece = line.trim().replace(/\s+/g, " ");
+    const isFooterPiece =
+      piece.length >= 10 &&
+      piece === piece.toUpperCase() &&
+      /\p{Lu}{4}/u.test(piece) &&
+      footers.some((footer) => footer.includes(piece));
+    return isFooterPiece ? "" : line;
   });
 }
 
