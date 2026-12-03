@@ -129,7 +129,8 @@ export function ImportExamForm({
     setFigureStatus("Procurando figuras no PDF da prova…");
     try {
       const doc = await openPdf(file);
-      void pdfRef.current?.destroy();
+      // pdf.js 6: o documento libera a memória com cleanup(); o worker é compartilhado e continua
+      void pdfRef.current?.cleanup();
       pdfRef.current = doc;
       setPdf(doc);
       if (!questions) {

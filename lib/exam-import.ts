@@ -4,6 +4,8 @@ import {
   extractOptions,
   extractValores,
   findOptionStartIndices,
+  fixSmallCaps,
+  fixSymbolFont,
   parseGabarito,
   sliceQuestionBlocks,
 } from "@/lib/exam-text";
@@ -395,11 +397,16 @@ function sum(values: number[]): number | null {
   return values.length > 0 ? Math.round(values.reduce((a, b) => a + b, 0) * 100) / 100 : null;
 }
 
-export function parseExamText(input: {
+export function parseExamText(raw: {
   prova: string;
   gabarito: string;
   padrao: string;
 }): ImportResult {
+  const input = {
+    ...raw,
+    prova: fixSmallCaps(fixSymbolFont(raw.prova)),
+    padrao: fixSmallCaps(fixSymbolFont(raw.padrao)),
+  };
   const warnings: string[] = [];
   const blocks = [...sliceQuestionBlocks(normalize(input.prova))];
   const gabarito = parseGabarito(normalize(input.gabarito));
