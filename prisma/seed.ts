@@ -38,8 +38,11 @@ async function seedTopics() {
 async function seedAdmin() {
   const adminEmail = process.env.ADMIN_SEED_EMAIL || "admin@tscquestoes.local";
   const adminPassword = process.env.ADMIN_SEED_PASSWORD || DEV_PASSWORD;
+  // Recusa a senha fraca sempre que não for o ambiente de desenvolvimento, não só no carregamento
+  // de conteúdo do servidor (--somente-admin): assim nenhum seed cria o admin padrão em produção.
+  const requireStrongPassword = ONLY_ADMIN || process.env.NODE_ENV === "production";
   if (
-    ONLY_ADMIN &&
+    requireStrongPassword &&
     (adminPassword === DEV_PASSWORD || adminPassword.length < MIN_PRODUCTION_PASSWORD)
   ) {
     throw new Error(
